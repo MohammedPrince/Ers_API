@@ -923,7 +923,7 @@ class ErsMainRepository
                         'price' => $certificatePayment['price'],
                         'total_amount' => $certificatePayment['total_amount'],
                         'due_date' => $certificatePayment['due_date'],
-                        'paid' => $certificatePayment['paid'],
+                        // 'paid' => $certificatePayment['paid'],
                         'voucher' => $certificatePayment['voucher'],
                         'transcation_no' => $certificatePayment['transcation_no'],
                         'payment_date' => $certificatePayment['payment_date'],
