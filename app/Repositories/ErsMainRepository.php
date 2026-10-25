@@ -288,7 +288,8 @@ class ErsMainRepository
                     return ['success' => false, 'code' => 400, 'message' => 'Invalid Date'];
                 }
 
-                if ($student_data_CERT->voucher == $voucher) {
+                $paymentCheck = PaymentFib::where('voucher', $voucher)->first();
+                if ($student_data_CERT->voucher == $voucher || $paymentCheck) {
                     return ['success' => false, 'code' => 409, 'message' => 'Student already paid'];
                 }
 
@@ -366,8 +367,6 @@ class ErsMainRepository
                 return ['success' => false, 'code' => 409, 'message' => 'Student already paid'];
             } else {
                 //Do the insert to fu_student_fee_payment_fib
-
-             
 
                 $paymentData = [
                     'student_index_no' => $student_index_no,
@@ -905,31 +904,38 @@ class ErsMainRepository
             } else {
 
                 // Exists → update all fields except the lookup and creation fields
+                $updateData = [
+                    'id' => $certificatePayment['id'],
+                    'student_index_no' => $certificatePayment['student_index_no'],
+                    'student_name' => $certificatePayment['student_name'],
+                    'faculty_code' => $certificatePayment['faculty_code'],
+                    'major_code' => $certificatePayment['major_code'],
+                    'semester' => $certificatePayment['semester'],
+                    'batch' => $certificatePayment['batch'],
+                    'payment_type' => $certificatePayment['payment_type'],
+                    'ticket_number' => $certificatePayment['ticket_number'],
+                    'courses' => $certificatePayment['courses'],
+                    'certificate_number' => $certificatePayment['certificate_number'],
+                    'certificate_type' => $certificatePayment['certificate_type'],
+                    'price' => $certificatePayment['price'],
+                    'total_amount' => $certificatePayment['total_amount'],
+                    'due_date' => $certificatePayment['due_date'],
+                    'updated_at' => now(),
+                ];
+
+                // Payment fields: only fill them when the local value is still empty, never overwrite a local payment.
+                if (empty($localPayment->paid)) {
+                    $updateData['paid'] = $certificatePayment['paid'];
+                }
+                foreach (['voucher', 'transcation_no', 'payment_date', 'ip_address'] as $field) {
+                    if ($localPayment->$field === null || $localPayment->$field === '') {
+                        $updateData[$field] = $certificatePayment[$field];
+                    }
+                }
+
                 DB::table('certificates_payments')
                     ->where('bill_id', $certificatePayment['bill_id'])
-                    ->update([
-                        'id' => $certificatePayment['id'],
-                        'student_index_no' => $certificatePayment['student_index_no'],
-                        'student_name' => $certificatePayment['student_name'],
-                        'faculty_code' => $certificatePayment['faculty_code'],
-                        'major_code' => $certificatePayment['major_code'],
-                        'semester' => $certificatePayment['semester'],
-                        'batch' => $certificatePayment['batch'],
-                        'payment_type' => $certificatePayment['payment_type'],
-                        'ticket_number' => $certificatePayment['ticket_number'],
-                        'courses' => $certificatePayment['courses'],
-                        'certificate_number' => $certificatePayment['certificate_number'],
-                        'certificate_type' => $certificatePayment['certificate_type'],
-                        'price' => $certificatePayment['price'],
-                        'total_amount' => $certificatePayment['total_amount'],
-                        'due_date' => $certificatePayment['due_date'],
-                        // 'paid' => $certificatePayment['paid'],
-                        'voucher' => $certificatePayment['voucher'],
-                        'transcation_no' => $certificatePayment['transcation_no'],
-                        'payment_date' => $certificatePayment['payment_date'],
-                        'ip_address' => $certificatePayment['ip_address'],
-                        'updated_at' => now(),
-                    ]);
+                    ->update($updateData);
             }
         }
     }
