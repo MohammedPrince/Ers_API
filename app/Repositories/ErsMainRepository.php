@@ -362,7 +362,7 @@ class ErsMainRepository
                 return ['success' => false, 'code' => 400, 'message' => 'Invalid Date'];
             }
 
-            $paymentCheck = PaymentFib::where('voucher', $voucher)->where('student_index_no',$student_index_no)->first();
+            $paymentCheck = PaymentFib::where('voucher', $voucher)->where('student_index_no',$student_index_no)->where('semester',$semester)->first();
             if ($paymentCheck || $viewData === 2) {
                 return ['success' => false, 'code' => 409, 'message' => 'Student already paid'];
             } else {
