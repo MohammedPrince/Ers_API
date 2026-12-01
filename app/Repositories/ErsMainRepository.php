@@ -810,6 +810,14 @@ class ErsMainRepository
             }
 
 
+            /*
+            |--------------------------------------------------------------------------
+            | Student Profile Common (fu_odms) - isolated, never breaks the main sync
+            |--------------------------------------------------------------------------
+            */
+
+            $profileResult = $this->syncStudentProfileCommon($response);
+
             $duration = round(
                 microtime(true) - $startTime,
                 2
@@ -835,6 +843,7 @@ class ErsMainRepository
                 'student_fee_fu' => count($studentFeeFUDetails),
                 'discounts_count' => count($studentDiscountDetails),
                 'certificate_payments' => count($certificatePayments),
+                'student_profile_common' => $profileResult,
                 'LocalServerData' => $data,
             ];
 
@@ -861,6 +870,239 @@ class ErsMainRepository
                 'message' => $e->getMessage(),
             ];
         }
+    }
+
+    /**
+     * Fetch the students' main data from the SIS API
+     * (/var/www/html/sis/api/index.php -> getMainStudData($faculty_code, $major_code, $batch, $semester))
+     * and save it into fu_odms.student_profile_common.
+     *
+     * Self-contained: catches every error and returns a status array, so it never
+     * affects the result of saveLocalServerData().
+     *
+     * @param mixed $response The ERS response (its URL holds faculty_code/major_code/batch/semester).
+     * @param array $params   Optional explicit params, override the ones read from the response URL.
+     */
+    public function syncStudentProfileCommon($response = null, array $params = []): array
+    {
+        $currentStep = 'Student Profile Common: Init';
+
+        try {
+
+            /*
+             | 1. Resolve faculty_code / major_code / batch / semester
+             */
+            $query = [];
+
+            if ($response && method_exists($response, 'effectiveUri') && $response->effectiveUri()) {
+                parse_str((string) $response->effectiveUri()->getQuery(), $query);
+            }
+
+            $params = array_merge($query, $params);
+
+            foreach (['faculty_code', 'major_code', 'batch', 'semester'] as $key) {
+                if (!isset($params[$key]) || $params[$key] === '') {
+                    return [
+                        'success' => false,
+                        'count' => 0,
+                        'message' => "Missing parameter: {$key}",
+                    ];
+                }
+            }
+
+            /*
+             | 2. Call SIS API
+             */
+            $currentStep = 'Student Profile Common: Remote Request';
+
+            $serverAddress = $this->getServerAddress();
+
+            // SIS index.php has no action router: it always returns
+            // LocalServerData.studentDetails = getMainStudData(...)
+            $url = "http://{$serverAddress}/sis/api/index.php?" . http_build_query([
+                'faculty_code' => $params['faculty_code'],
+                'major_code' => $params['major_code'],
+                'batch' => $params['batch'],
+                'semester' => $params['semester'],
+            ]);
+
+            $sisResponse = \Illuminate\Support\Facades\Http::timeout(300)->get($url);
+
+            if (!$sisResponse->successful()) {
+                throw new \RuntimeException('SIS server returned HTTP ' . $sisResponse->status());
+            }
+
+            /*
+             | 3. Decode
+             */
+            $currentStep = 'Student Profile Common: JSON Decode';
+
+            $data = json_decode($sisResponse->body(), true);
+
+            if (json_last_error() !== JSON_ERROR_NONE) {
+                Log::channel('ersLogs')->debug('SIS Response Preview', [
+                    'raw' => substr($sisResponse->body(), 0, 1000),
+                ]);
+                throw new \RuntimeException('Invalid JSON from SIS: ' . json_last_error_msg());
+            }
+
+            // SIS may answer status "error"/404 (with HTTP 200) when other tables
+            // (marks, transcript...) are empty, but studentDetails is still filled.
+            $students = $data['LocalServerData']['studentDetails'] ?? [];
+
+            if (empty($students)) {
+                return [
+                    'success' => true,
+                    'count' => 0,
+                    'message' => 'No student main data returned from SIS.',
+                ];
+            }
+
+            /*
+             | 4. Save into fu_odms.student_profile_common
+             */
+            $currentStep = 'Student Profile Common: Save';
+
+            Log::channel('ersLogs')->info('Student Profile Common Sync Started', [
+                'params' => $params,
+                'count' => count($students),
+            ]);
+
+            $count = $this->upsertStudentProfileCommon($students);
+
+            Log::channel('ersLogs')->info('Student Profile Common Sync Completed', [
+                'count' => $count,
+            ]);
+
+            return [
+                'success' => true,
+                'count' => $count,
+                'message' => 'Student profile common synchronized.',
+            ];
+
+        } catch (\Throwable $e) {
+
+            if (DB::connection('fu_odms')->transactionLevel() > 0) {
+                DB::connection('fu_odms')->rollBack();
+            }
+
+            Log::channel('ersLogs')->error('Student Profile Common Sync Failed', [
+                'step' => $currentStep,
+                'message' => $e->getMessage(),
+                'file' => $e->getFile(),
+                'line' => $e->getLine(),
+            ]);
+
+            return [
+                'success' => false,
+                'count' => 0,
+                'failed_step' => $currentStep,
+                'message' => $e->getMessage(),
+            ];
+        }
+    }
+
+    private function getServerAddress(): string
+    {
+        $file = storage_path('app/settings/server_ip.txt');
+
+        if (!file_exists($file)) {
+            return '127.0.0.1:8001';
+        }
+
+        return trim(file_get_contents($file));
+    }
+
+    private function upsertStudentProfileCommon(array $students): int
+    {
+        $columns = [
+            'temp_stud_id', 'stud_id', 'stud_nationalcode', 'identity_no', 'stud_dob',
+            'nationality_code', 'citizen_code', 'religion_code', 'sex_code', 'military_code',
+            'stud_exemption_no', 'stud_exemptiondate', 'marital_code', 'stud_no_child',
+            'stud_passport', 'stud_passport_expiry', 'country_code', 'stud_pcode_pmt',
+            'stud_tel_pmt', 'stud_country_cur', 'stud_pcode_cur', 'stud_tel_home',
+            'stud_tel_mobile', 'stud_tel_work', 'scholar_code', 'quota_code', 'status_code',
+            'kind_code', 'method_code', 'stud_advisor', 'curr_sem', 'stud_admin_date',
+            'stud_grad_date', 'degree_code', 'school_code', 'faculty_code', 'major_code',
+            'batch', 'stud_gpa', 'stud_cgpa', 'stud_password', 'stud_email', 'stud_terminate',
+            'terminate_code', 'stud_accept_kind', 'stud_staff_id', 'program_code', 'stud_bal',
+            'stud_bank_acc_no', 'bank_code', 'account_code', 'embassy_code',
+            'stud_disability_status', 'stud_pers_email', 'stud_old_id', 'moe_id', 'adm_code',
+            'intake_code', 'secret_question', 'secret_answer', 'cert_type_code', 'deleted',
+            'stud_group', 'user_name', 'sponsor_name', 'sponsor_tel_work',
+            'sponsor_tel_mobile', 'sponsor_email', 'sponser_occupation', 'mother_name',
+            'passport_no', 'sponser_relationship', 'scholar_remark',
+        ];
+
+        $dateColumns = [
+            'stud_dob', 'stud_exemptiondate', 'stud_passport_expiry',
+            'stud_admin_date', 'stud_grad_date', 'stud_terminate',
+        ];
+
+        // NOT NULL columns without a default in the table
+        $requiredDefaults = [
+            'cert_type_code' => 0,
+            'passport_no' => 0,
+            'sponser_relationship' => '',
+            'scholar_remark' => '',
+        ];
+
+        $db = DB::connection('fu_odms');
+        $saved = 0;
+
+        $db->beginTransaction();
+
+        foreach ($students as $index => $student) {
+
+            $student = (array) $student;
+            $studId = trim((string) ($student['stud_id'] ?? ''));
+
+            if ($studId === '') {
+                continue;
+            }
+
+            if ($index % 100 === 0) {
+                Log::channel('ersLogs')->info('Student profile common progress', [
+                    'current' => $index,
+                    'total' => count($students),
+                ]);
+            }
+
+            // Keep only known table columns
+            $row = array_intersect_key($student, array_flip($columns));
+
+            foreach ($row as $key => $value) {
+                if (is_string($value)) {
+                    $value = trim($value);
+                }
+                if (in_array($key, $dateColumns, true)) {
+                    $value = (empty($value) || str_starts_with((string) $value, '0000-00-00'))
+                        ? null
+                        : date('Y-m-d', strtotime($value));
+                }
+                $row[$key] = $value;
+            }
+
+            foreach ($requiredDefaults as $key => $default) {
+                if (!isset($row[$key]) || $row[$key] === null || $row[$key] === '') {
+                    $row[$key] = $default;
+                }
+            }
+
+            unset($row['stud_id']);
+            $row['date'] = now();
+
+            $db->table('student_profile_common')->updateOrInsert(
+                ['stud_id' => $studId],
+                $row
+            );
+
+            $saved++;
+        }
+
+        $db->commit();
+
+        return $saved;
     }
 
     private function upsertCertificatePayments(array $certificatePayments): void

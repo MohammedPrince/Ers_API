@@ -63,6 +63,23 @@ return [
             ]) : [],
         ],
 
+        // Local ODMS database (student_profile_common). Falls back to the main DB host/credentials.
+        'fu_odms' => [
+            'driver' => 'mysql',
+            'host' => env('DB_ODMS_HOST', env('DB_HOST', '127.0.0.1')),
+            'port' => env('DB_ODMS_PORT', env('DB_PORT', '3306')),
+            'database' => env('DB_ODMS_DATABASE', 'fu_odms'),
+            'username' => env('DB_ODMS_USERNAME', env('DB_USERNAME', 'forge')),
+            'password' => env('DB_ODMS_PASSWORD', env('DB_PASSWORD', '')),
+            'unix_socket' => env('DB_ODMS_SOCKET', ''),
+            'charset' => 'utf8mb4',
+            'collation' => 'utf8mb4_unicode_ci',
+            'prefix' => '',
+            'prefix_indexes' => true,
+            'strict' => false,
+            'engine' => null,
+        ],
+
         'pgsql' => [
             'driver' => 'pgsql',
             'url' => env('DATABASE_URL'),
