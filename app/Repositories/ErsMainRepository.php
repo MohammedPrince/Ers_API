@@ -816,7 +816,8 @@ class ErsMainRepository
             |--------------------------------------------------------------------------
             */
 
-            $profileResult = $this->syncStudentProfileCommon($response);
+            // Disabled for now
+            // $profileResult = $this->syncStudentProfileCommon($response);
 
             $duration = round(
                 microtime(true) - $startTime,
@@ -843,7 +844,7 @@ class ErsMainRepository
                 'student_fee_fu' => count($studentFeeFUDetails),
                 'discounts_count' => count($studentDiscountDetails),
                 'certificate_payments' => count($certificatePayments),
-                'student_profile_common' => $profileResult,
+                // 'student_profile_common' => $profileResult,
                 'LocalServerData' => $data,
             ];
 
